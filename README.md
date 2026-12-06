@@ -85,6 +85,7 @@ Optional flags:
 - `--csv <path>`: Run against a custom CSV file (e.g., `..\candidate_list_100_updated_with_emails.csv`).
 - `--delay <seconds>`: Override delay between consecutive emails (default `1.5`s).
 - `--limit <count>`: Optional cap on emails sent in this run (overrides `BATCH_SIZE`; default `0` sends all eligible candidates in the CSV).
+- `--fresh`: Start a fresh live run, ignoring prior `SENT` records in `logs/email_campaign_log.csv` (useful when re-sending with new credentials).
 - `--yes`: Skip the interactive `YES` confirmation prompt (for automated runs).
 
 When prompted, type `YES` to confirm. The app verifies SMTP authentication first, dynamically processes all valid pending candidates in your CSV (one `To` recipient, zero `CC`/`BCC`), updates `logs/email_campaign_log.csv` after every attempt, and halts safely if Gmail throttles or rejects sending.

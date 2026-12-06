@@ -97,6 +97,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional max emails to send in this run (overrides BATCH_SIZE; 0 = all candidates in CSV).",
     )
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Start a fresh live campaign, ignoring previous SENT records in email_campaign_log.csv.",
+    )
     return parser.parse_args(argv)
 
 
@@ -120,11 +125,18 @@ def run_campaign(
     config: CampaignConfig,
     auto_confirm: bool = False,
     limit: int | None = None,
+    fresh: bool = False,
 ) -> int:
     """Execute the personalized email campaign and return process exit code."""
     logger = setup_logging(config.app_log_path)
     try:
-        return _execute_campaign(config, logger, auto_confirm=auto_confirm, limit=limit)
+        return _execute_campaign(
+            config,
+            logger,
+            auto_confirm=auto_confirm,
+            limit=limit,
+            fresh=fresh,
+        )
     finally:
         teardown_logging(logger)
 
@@ -134,9 +146,15 @@ def _execute_campaign(
     logger: logging.Logger,
     auto_confirm: bool = False,
     limit: int | None = None,
+    fresh: bool = False,
 ) -> int:
     """Internal campaign execution wrapped by logger lifecycle management."""
-    logger.info("Starting campaign (dry_run=%s, input=%s)", config.dry_run, config.input_csv_path)
+    logger.info(
+        "Starting campaign (dry_run=%s, fresh=%s, input=%s)",
+        config.dry_run,
+        fresh,
+        config.input_csv_path,
+    )
 
     if limit is not None and limit < 0:
         print("Error: --limit cannot be negative.", file=sys.stderr)
@@ -159,14 +177,13 @@ def _execute_campaign(
 
     active_log_path = config.dry_run_log_csv_path if config.dry_run else config.log_csv_path
     log_store = CampaignLogStore(active_log_path)
-    if not config.dry_run:
+    if not config.dry_run and not fresh:
         log_store.load_existing()
-    log_store.initialize_candidates(loaded.all_candidates)
 
     already_sent_candidates: list[Candidate] = []
     eligible_candidates: list[Candidate] = []
     for candidate in loaded.valid_candidates:
-        if not config.dry_run and log_store.is_already_sent(candidate):
+        if not config.dry_run and not fresh and log_store.is_already_sent(candidate):
             already_sent_candidates.append(candidate)
         else:
             eligible_candidates.append(candidate)
@@ -182,7 +199,8 @@ def _execute_campaign(
         print("[MODE: DRY-RUN] Simulation only — no real emails will be sent.")
         print(f"[DRY-RUN LOG] Writing simulation log to: {active_log_path}\n")
     else:
-        print("[MODE: LIVE] Real emails will be sent via SMTP.\n")
+        mode_note = " (FRESH RUN — ignoring prior SENT log)" if fresh else ""
+        print(f"[MODE: LIVE] Real emails will be sent via SMTP.{mode_note}\n")
 
     print(f"Total Candidates: {loaded.total_count}")
     print(f"Valid Candidates: {loaded.valid_count}")
@@ -207,6 +225,7 @@ def _execute_campaign(
         )
 
     if not eligible_to_process:
+        log_store.initialize_candidates(loaded.all_candidates)
         print("No pending eligible candidates to process.")
         _print_final_report(
             loaded.all_candidates,
@@ -220,6 +239,8 @@ def _execute_campaign(
             print("\nCampaign cancelled by user before sending any emails.")
             logger.info("Live campaign cancelled by user at confirmation prompt.")
             return 0
+
+    log_store.initialize_candidates(loaded.all_candidates)
 
     template = EmailTemplate()
     effective_sender_email = config.sender_email or "dry-run@example.com"
@@ -371,7 +392,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Configuration Error: {exc}", file=sys.stderr)
         return 1
 
-    return run_campaign(config, auto_confirm=args.yes, limit=args.limit)
+    return run_campaign(
+        config,
+        auto_confirm=args.yes,
+        limit=args.limit,
+        fresh=args.fresh,
+    )
 
 
 if __name__ == "__main__":

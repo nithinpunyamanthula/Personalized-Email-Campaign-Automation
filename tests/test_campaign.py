@@ -455,6 +455,32 @@ class TestEndToEndDryRun(unittest.TestCase):
             self.assertEqual(rows_after_run2["VBIT-002"], STATUS_SENT)
             self.assertEqual(rows_after_run2["VBIT-003"], STATUS_SENT)
 
+    def test_fresh_flag_resends_previously_sent_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            csv_path = tmp_dir / "candidates.csv"
+            csv_path.write_text(
+                "candidate_id,name,email,company_or_event,email_status\n"
+                "1,Aarav Reddy,aarav@example.com,VBIT Tech Coding Round,PENDING\n"
+                "2,Aadhya Gupta,aadhya@example.com,VBIT Tech Coding Round,PENDING\n",
+                encoding="utf-8",
+            )
+            config = _make_config(tmp_dir, dry_run=False)
+            config.log_csv_path.write_text(
+                "candidate_id,name,email,status,sent_timestamp,error_message\n"
+                "1,Aarav Reddy,aarav@example.com,SENT,2026-01-01T00:00:00Z,\n"
+                "2,Aadhya Gupta,aadhya@example.com,SENT,2026-01-01T00:00:00Z,\n",
+                encoding="utf-8",
+            )
+
+            mock_server = MagicMock()
+            mock_server.send_message.return_value = {}
+            with patch("email_sender.smtplib.SMTP", return_value=mock_server):
+                exit_code = campaign_main.run_campaign(config, auto_confirm=True, fresh=True)
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(mock_server.send_message.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
